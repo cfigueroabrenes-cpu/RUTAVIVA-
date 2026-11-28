@@ -111,6 +111,21 @@
 
   ::-webkit-scrollbar{width:0;}
 
+  /* --- Solicitudes de parada --- */
+  .btnSolic{border:1px solid rgba(243,239,228,0.25);background:transparent;color:var(--text-light);font-family:'IBM Plex Mono',monospace;font-size:11.5px;font-weight:600;padding:6px 9px;border-radius:8px;cursor:pointer;white-space:nowrap;}
+  .btnSolic[data-tipo="bajar"].on{background:#C62828;border-color:#C62828;color:#fff;}
+  .btnSolic[data-tipo="subir"].on{background:var(--teal);border-color:var(--teal);color:var(--text-dark);}
+  #alertaOverlay{position:fixed;inset:0;z-index:10000;display:none;flex-direction:column;font-family:'Fraunces',serif;color:#fff;}
+  .alertaSec{flex:1;display:none;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:16px;animation:parpadeo .7s steps(2) infinite;}
+  .alertaSec.bajar{background:#C62828;}
+  .alertaSec.subir{background:#1E8E5A;}
+  .alertaEmoji{font-size:72px;line-height:1;}
+  .alertaTitulo{font-size:52px;font-weight:700;letter-spacing:0.04em;margin-top:6px;}
+  .alertaParada{font-size:32px;font-weight:600;margin-top:6px;line-height:1.15;}
+  .alertaSub{font-family:'IBM Plex Mono',monospace;font-size:18px;margin-top:8px;opacity:.9;}
+  #btnCerrarAlerta{flex:none;border:none;background:#12312A;color:#fff;font-family:'Fraunces',serif;font-size:24px;font-weight:700;padding:30px 10px;cursor:pointer;}
+  @keyframes parpadeo{0%{filter:brightness(1);}50%{filter:brightness(1.4);}}
+
   .toast{position:fixed;top:16px;left:50%;transform:translateX(-50%) translateY(-20px);max-width:440px;width:calc(100% - 32px);background:var(--bg-elevated-2);border:1px solid rgba(217,164,65,0.4);border-radius:12px;padding:12px 16px;box-shadow:0 6px 20px rgba(0,0,0,0.4);z-index:9999;opacity:0;transition:opacity .25s ease, transform .25s ease;pointer-events:none;}
   .toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
   .toast .toast-title{font-family:'Fraunces',serif;font-weight:600;font-size:14px;}
@@ -164,7 +179,13 @@
           <div class="metric"><div class="k">Precisión</div><div class="v" id="metricAcc">—</div></div>
           <div class="metric"><div class="k">Última señal</div><div class="v" id="metricUpdated">—</div></div>
         </div>
-        <button class="btn btn-start" id="btnToggleTrip">Iniciar viaje</button>
+        <button class="btn btn-start" id="btnToggleTrip">Iniciar viaje 🔊</button>
+        <div style="text-align:center;margin-top:10px;"><span id="btnProbarSonido" style="font-family:'IBM Plex Mono',monospace;font-size:11.5px;color:var(--gold);cursor:pointer;text-decoration:underline;text-underline-offset:3px;">🔊 Probar sonido de avisos</span></div>
+
+        <div id="solicitudesBox" style="margin-top:16px;display:none;">
+          <div class="field-label">Solicitudes en tu ruta</div>
+          <div id="solicitudesList"></div>
+        </div>
 
         <div id="reportBox" style="margin-top:14px;display:none;">
           <div id="btnToggleReportMenu" style="text-align:center;font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--gold);cursor:pointer;text-decoration:underline;text-underline-offset:3px;">⚠️ Reportar algo en el camino</div>
@@ -218,6 +239,7 @@
           </div>
         <button id="btnNearestParada" type="button" style="width:100%;margin-top:8px;padding:12px;background:var(--gold);color:var(--ink);border:none;border-radius:10px;font-weight:700;font-size:14px;cursor:pointer;">📍 Parada más cercana y cuándo llega el bus</button>
         <div id="nearestParadaResult" style="display:none;margin-top:8px;"></div>
+        <div id="solicitudStatus" style="margin-top:8px;"></div>
         <div id="paradasList" style="font-size:14px;line-height:1.7;color:var(--text-light);margin-top:8px;"></div>
       </div>
 
@@ -316,6 +338,12 @@
       <div id="adminMetricasHistorial" style="margin-top:10px;"></div>
     </div>
   </main>
+</div>
+
+<div id="alertaOverlay">
+  <div id="alertaBajar" class="alertaSec bajar"></div>
+  <div id="alertaSubir" class="alertaSec subir"></div>
+  <button id="btnCerrarAlerta" type="button">ENTENDIDO</button>
 </div>
 
 <script>
@@ -420,6 +448,8 @@ document.getElementById('btnLogin').onclick = () => {
 
 // ================= Pasajero: login / registro =================
 let passengerIdToken = null;
+let passengerUid = null;
+let misSolicitudes = [];
 let passengerMode = 'login'; // 'login' | 'register'
 
 const passengerLoginCard = document.getElementById('passengerLoginCard');
@@ -445,6 +475,7 @@ btnTogglePassengerMode.onclick = () => {
 
 function onPassengerAuthSuccess(data){
   passengerIdToken = data.idToken;
+  passengerUid = data.localId;
   passengerLoginCard.style.display = 'none';
   passengerContent.style.display = 'block';
   setTimeout(() => { if (map) map.invalidateSize(); }, 50);
@@ -1481,6 +1512,7 @@ function startTrip(){
   btnToggleTrip.textContent = 'Detener viaje';
   btnToggleTrip.className = 'btn btn-stop';
   document.getElementById('reportBox').style.display = 'block';
+  iniciarSolicitudesChofer();
 
   watchId = navigator.geolocation.watchPosition(
     (pos) => {
@@ -1506,10 +1538,11 @@ function stopTrip(){
   choferPulse.classList.remove('on');
   choferStatusText.textContent = 'Viaje detenido';
   choferStatusSub.textContent = 'Seleccioná la ruta y presioná Iniciar';
-  btnToggleTrip.textContent = 'Iniciar viaje';
+  btnToggleTrip.textContent = 'Iniciar viaje 🔊';
   btnToggleTrip.className = 'btn btn-start';
   metricUpdated.textContent = '—';
   document.getElementById('reportBox').style.display = 'none';
+  detenerSolicitudesChofer();
   document.getElementById('reportMenu').style.display = 'none';
 
   if (watchId !== null){ navigator.geolocation.clearWatch(watchId); watchId = null; }
@@ -1553,6 +1586,267 @@ document.querySelectorAll('.reportOptionBtn').forEach(btn => {
     }
   };
 });
+
+// ================= Solicitudes de parada (subir / bajar) =================
+const escHtml = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const claveSolic = (tipo, lat, lng) => tipo + '|' + Number(lat).toFixed(5) + ',' + Number(lng).toFixed(5);
+
+function solicitudVigente(r){
+  const edad = Date.now() - r.timestamp;
+  return r.tipo === 'bajar' ? edad < 3 * 3600 * 1000 : edad < 30 * 60 * 1000;
+}
+
+// ----- Lado pasajero -----
+async function refrescarMisSolicitudes(routeId){
+  if (!passengerIdToken || !passengerUid || !routeId) return;
+  try{
+    const res = await fetch(`${DB_URL}/solicitudes/${routeId}.json?auth=${passengerIdToken}`, { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json();
+    misSolicitudes = data
+      ? Object.entries(data).filter(([id, r]) => r.pasajeroUid === passengerUid && solicitudVigente(r)).map(([id, r]) => ({ id, ...r }))
+      : [];
+    pintarSolicitudes();
+  }catch(e){ /* silencioso */ }
+}
+
+function pintarSolicitudes(){
+  const ruta = ROUTES.find(r => r.id === routeSelectPasajero.value);
+  document.querySelectorAll('.btnSolic').forEach(b => {
+    const p = ruta && ruta.paradas ? ruta.paradas[parseInt(b.dataset.idx)] : null;
+    const activa = !!(p && p.lat != null && misSolicitudes.some(s => claveSolic(s.tipo, s.lat, s.lng) === claveSolic(b.dataset.tipo, p.lat, p.lng)));
+    b.classList.toggle('on', activa);
+    const base = b.dataset.tipo === 'bajar' ? '🔔 ' : '🧍 ';
+    b.textContent = base + (activa ? '✓ ' : '') + (b.dataset.tipo === 'bajar' ? 'Bajar' : 'Subir');
+  });
+  const st = document.getElementById('solicitudStatus');
+  if (!st) return;
+  if (!misSolicitudes.length){ st.innerHTML = ''; return; }
+  st.innerHTML = '<div class="card" style="padding:12px 16px;margin-top:0;">' +
+    misSolicitudes.map(s => `<div style="font-size:14px;">${s.tipo === 'bajar' ? '🔔 Timbre activo: bajás en' : '🧍 Esperás el bus en'} <b>${escHtml(s.paradaNombre)}</b></div>`).join('') +
+    '<div class="note" style="margin-top:6px;">El chófer recibe el aviso cuando el bus esté cerca. Tocá el botón otra vez para cancelar.</div></div>';
+}
+
+async function alternarSolicitud(tipo, idx){
+  const routeId = routeSelectPasajero.value;
+  const ruta = ROUTES.find(r => r.id === routeId);
+  const p = ruta && ruta.paradas ? ruta.paradas[idx] : null;
+  if (!p || p.lat == null || !passengerIdToken || !passengerUid) return;
+  const clave = claveSolic(tipo, p.lat, p.lng);
+  const existente = misSolicitudes.find(s => claveSolic(s.tipo, s.lat, s.lng) === clave);
+  const borrar = async (id) => {
+    const r = await fetch(`${DB_URL}/solicitudes/${routeId}/${id}.json?auth=${passengerIdToken}`, { method: 'DELETE' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+  };
+  try{
+    if (existente){
+      await borrar(existente.id);
+      misSolicitudes = misSolicitudes.filter(s => s.id !== existente.id);
+    } else {
+      if (tipo === 'bajar'){
+        // Solo un timbre activo a la vez
+        for (const s of misSolicitudes.filter(s => s.tipo === 'bajar')) await borrar(s.id);
+        misSolicitudes = misSolicitudes.filter(s => s.tipo !== 'bajar');
+      }
+      const body = { tipo, paradaIdx: idx, paradaNombre: p.nombre, lat: p.lat, lng: p.lng, pasajeroUid: passengerUid, timestamp: Date.now() };
+      const res = await fetch(`${DB_URL}/solicitudes/${routeId}.json?auth=${passengerIdToken}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const out = await res.json();
+      misSolicitudes.push({ id: out.name, ...body });
+      showToast(tipo === 'bajar' ? '🔔 Timbre enviado' : '🧍 Aviso enviado', 'El chófer lo verá cuando esté cerca de ' + p.nombre + '.');
+    }
+    pintarSolicitudes();
+  }catch(e){
+    showToast('No se pudo enviar la solicitud', 'Revisá tu conexión e intentá de nuevo. (' + e.message + ')');
+  }
+}
+
+// ----- Lado chófer: sonido, pantalla, vibración -----
+let audioCtx = null;
+let wakeLock = null;
+let solicitudesInterval = null;
+let pollEnCurso = false;
+let prevDistSolic = {};
+let yaAvisadas = new Set();
+let alertaActiva = { bajar: null, subir: null };
+let alertaTimer = null;
+let alertaSonidoTimers = [];
+
+function initAudio(){
+  try{
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  }catch(e){ /* sin audio */ }
+}
+
+function tono(freq, inicio, dur, vol, onda){
+  if (!audioCtx) return;
+  const t0 = audioCtx.currentTime + inicio;
+  const osc = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  osc.type = onda || 'sine';
+  osc.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(vol, t0 + 0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  osc.connect(g);
+  g.connect(audioCtx.destination);
+  osc.start(t0);
+  osc.stop(t0 + dur + 0.05);
+}
+function sonarBajar(){ tono(1568, 0, 0.35, 0.9, 'triangle'); tono(1568, 0.45, 0.35, 0.9, 'triangle'); } // "ding-ding" agudo
+function sonarSubir(){ tono(330, 0, 0.6, 0.5, 'sine'); } // un tono grave y suave
+
+async function pedirWakeLock(){
+  try{ if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); }catch(e){ /* no disponible */ }
+}
+function soltarWakeLock(){
+  try{ if (wakeLock){ wakeLock.release(); wakeLock = null; } }catch(e){ /* nada */ }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && tripActive) pedirWakeLock();
+});
+
+function renderAlerta(){
+  const b = alertaActiva.bajar, s = alertaActiva.subir;
+  const secB = document.getElementById('alertaBajar');
+  const secS = document.getElementById('alertaSubir');
+  const personas = (n) => n > 1 ? n + ' personas' : '1 persona';
+  secB.style.display = b ? 'flex' : 'none';
+  secS.style.display = s ? 'flex' : 'none';
+  secB.innerHTML = b ? `<div class="alertaEmoji">🔔</div><div class="alertaTitulo">BAJA</div><div class="alertaParada">${escHtml(b.nombre)}</div><div class="alertaSub">${personas(b.count)}</div>` : '';
+  secS.innerHTML = s ? `<div class="alertaEmoji">🧍</div><div class="alertaTitulo">SUBE</div><div class="alertaParada">${escHtml(s.nombre)}</div><div class="alertaSub">${personas(s.count)}</div>` : '';
+  document.getElementById('alertaOverlay').style.display = (b || s) ? 'flex' : 'none';
+}
+
+function mostrarAlertas(items){
+  items.forEach(it => { alertaActiva[it.tipo] = it; });
+  renderAlerta();
+  alertaSonidoTimers.forEach(clearTimeout);
+  alertaSonidoTimers = [];
+  const hayBajar = items.some(it => it.tipo === 'bajar');
+  if (hayBajar){
+    [0, 1500, 3000].forEach(ms => alertaSonidoTimers.push(setTimeout(sonarBajar, ms)));
+    if (navigator.vibrate) navigator.vibrate([400, 150, 400, 150, 400]);
+  } else {
+    sonarSubir();
+    if (navigator.vibrate) navigator.vibrate([200]);
+  }
+  clearTimeout(alertaTimer);
+  alertaTimer = setTimeout(cerrarAlerta, 10000);
+}
+
+function cerrarAlerta(){
+  clearTimeout(alertaTimer);
+  alertaSonidoTimers.forEach(clearTimeout);
+  alertaSonidoTimers = [];
+  alertaActiva = { bajar: null, subir: null };
+  document.getElementById('alertaOverlay').style.display = 'none';
+  if (navigator.vibrate) navigator.vibrate(0);
+}
+document.getElementById('btnCerrarAlerta').onclick = cerrarAlerta;
+document.getElementById('btnProbarSonido').onclick = () => {
+  initAudio();
+  sonarBajar();
+  setTimeout(sonarSubir, 1300);
+  if (navigator.vibrate) navigator.vibrate([200]);
+};
+
+function borrarSolicitud(routeId, id){
+  fetch(`${DB_URL}/solicitudes/${routeId}/${id}.json?auth=${idToken}`, { method: 'DELETE' }).catch(() => {});
+}
+
+function renderSolicitudesChofer(lista){
+  const el = document.getElementById('solicitudesList');
+  if (!lista.length){
+    el.innerHTML = '<div class="note" style="margin-top:0;">Nadie ha pedido parada por ahora.</div>';
+    return;
+  }
+  const grupos = {};
+  lista.forEach(r => {
+    const k = claveSolic(r.tipo, r.lat, r.lng);
+    if (!grupos[k]) grupos[k] = { tipo: r.tipo, nombre: r.paradaNombre, count: 0, dist: r.dist };
+    grupos[k].count++;
+  });
+  el.innerHTML = Object.values(grupos).sort((a, b) => a.dist - b.dist).map(g => {
+    const dist = g.dist >= 1000 ? (g.dist / 1000).toFixed(1) + ' km' : Math.round(g.dist) + ' m';
+    const esBajar = g.tipo === 'bajar';
+    return `<div style="display:flex;justify-content:space-between;align-items:center;background:${esBajar ? 'rgba(198,40,40,0.28)' : 'rgba(30,142,90,0.28)'};border-radius:8px;padding:10px 12px;margin-bottom:6px;">
+      <div style="font-size:14px;">${esBajar ? '🔔 BAJA' : '🧍 SUBE'} · ${escHtml(g.nombre)}</div>
+      <div style="font-family:'IBM Plex Mono',monospace;font-size:11.5px;white-space:nowrap;">${g.count > 1 ? g.count + ' pers. · ' : ''}${dist}</div>
+    </div>`;
+  }).join('');
+}
+
+async function pollSolicitudes(){
+  if (!tripActive || !idToken || !lastPosition || pollEnCurso) return;
+  pollEnCurso = true;
+  try{
+    const routeId = routeSelectChofer.value;
+    const res = await fetch(`${DB_URL}/solicitudes/${routeId}.json?auth=${idToken}`, { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json();
+    const lat = lastPosition.coords.latitude, lng = lastPosition.coords.longitude;
+    const lista = [];
+    for (const [id, r] of Object.entries(data || {})){
+      if (!solicitudVigente(r)){ borrarSolicitud(routeId, id); continue; }
+      const dist = distanciaMetros(lat, lng, r.lat, r.lng);
+      if (dist < 80){ borrarSolicitud(routeId, id); continue; } // el bus ya llegó a la parada
+      lista.push({ id, ...r, dist });
+    }
+    renderSolicitudesChofer(lista);
+
+    const nuevos = {};
+    const clavesActuales = new Set();
+    const nuevoPrev = {};
+    lista.forEach(r => {
+      const clave = claveSolic(r.tipo, r.lat, r.lng);
+      clavesActuales.add(clave);
+      const umbral = r.tipo === 'bajar' ? 300 : 800;
+      const prev = prevDistSolic[r.id];
+      nuevoPrev[r.id] = r.dist;
+      // Solo avisa si el bus se está acercando (o quieto) para no avisar de paradas que ya pasó
+      if (r.dist <= umbral && prev !== undefined && r.dist <= prev + 10 && !yaAvisadas.has(clave)){
+        if (!nuevos[clave]) nuevos[clave] = { tipo: r.tipo, nombre: r.paradaNombre, count: 0, clave };
+      }
+    });
+    prevDistSolic = nuevoPrev;
+    yaAvisadas.forEach(k => { if (!clavesActuales.has(k)) yaAvisadas.delete(k); });
+
+    const items = Object.values(nuevos);
+    items.forEach(it => {
+      it.count = lista.filter(r => claveSolic(r.tipo, r.lat, r.lng) === it.clave).length;
+      yaAvisadas.add(it.clave);
+    });
+    if (items.length) mostrarAlertas(items);
+  }catch(e){
+    /* silencioso: se reintenta en 4 s */
+  }finally{
+    pollEnCurso = false;
+  }
+}
+
+function iniciarSolicitudesChofer(){
+  initAudio();
+  pedirWakeLock();
+  prevDistSolic = {};
+  yaAvisadas = new Set();
+  document.getElementById('solicitudesBox').style.display = 'block';
+  renderSolicitudesChofer([]);
+  pollSolicitudes();
+  solicitudesInterval = setInterval(pollSolicitudes, 4000);
+}
+
+function detenerSolicitudesChofer(){
+  if (solicitudesInterval){ clearInterval(solicitudesInterval); solicitudesInterval = null; }
+  soltarWakeLock();
+  cerrarAlerta();
+  document.getElementById('solicitudesBox').style.display = 'none';
+}
 
 let map = null;
 let busMarker = null;
@@ -1605,6 +1899,7 @@ async function refreshPassengerData(){
     liveTime.textContent = 'Ningún chófer transmitiendo esta ruta';
   }
   refreshReportMarkers(routeId);
+  refrescarMisSolicitudes(routeId);
 }
 
 const REPORT_ICONS = {
@@ -1676,11 +1971,15 @@ function updateParadasDisplay(){
       const nombre = typeof p === 'object' ? p.nombre : p;
       const tieneCoords = typeof p === 'object' && p.lat != null;
       if (tieneCoords){
-        return `<div class="paradaItem" data-lat="${p.lat}" data-lng="${p.lng}" style="cursor:pointer;text-decoration:underline;text-underline-offset:3px;text-decoration-color:rgba(243,239,228,0.3);">${i+1}. ${nombre}</div>`;
+        return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;"><div class="paradaItem" data-lat="${p.lat}" data-lng="${p.lng}" style="flex:1;cursor:pointer;text-decoration:underline;text-underline-offset:3px;text-decoration-color:rgba(243,239,228,0.3);">${i+1}. ${nombre}</div><div style="display:flex;gap:6px;flex-shrink:0;"><button type="button" class="btnSolic" data-tipo="subir" data-idx="${i}">🧍 Subir</button><button type="button" class="btnSolic" data-tipo="bajar" data-idx="${i}">🔔 Bajar</button></div></div>`;
       }
       return `<div>${i+1}. ${nombre}</div>`;
     }).join('');
     paradasBox.style.display = 'block';
+    paradasList.querySelectorAll('.btnSolic').forEach(b => {
+      b.onclick = (e) => { e.stopPropagation(); alternarSolicitud(b.dataset.tipo, parseInt(b.dataset.idx)); };
+    });
+    pintarSolicitudes();
     paradasList.querySelectorAll('.paradaItem').forEach(item => {
       item.onclick = () => {
         const latlng = [parseFloat(item.dataset.lat), parseFloat(item.dataset.lng)];
